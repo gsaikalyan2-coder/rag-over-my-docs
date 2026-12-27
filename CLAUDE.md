@@ -20,6 +20,7 @@ Architecture: **Advanced RAG** — query rewrite → hybrid search → rerank �
 | PDF loading | PyMuPDF, page by page, page number kept |
 | Tables | PyMuPDF `find_tables()` → markdown → its own chunk, never split |
 | OCR | Tesseract, languages `eng+tam+hin`, for pages with < 50 characters of text |
+| Garbled PDF text | Pages whose extracted text is garbled (broken Tamil or Hindi letters, or old Hindi fonts that extract as Latin nonsense) are also sent to OCR. If OCR fails or gives a worse result, keep the original text and log it. Built in Phase 2 |
 | DOCX | python-docx, split by headings, cited by heading |
 | MD / TXT | Split on `#` headings, cited by heading |
 | Chunking | 1,500 characters, 200 overlap |
@@ -33,7 +34,7 @@ Architecture: **Advanced RAG** — query rewrite → hybrid search → rerank �
 | Rerank | `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, top 20 → top 5 |
 | Gate | Score below threshold → "I don't know" without calling the LLM. Threshold tuned by the eval |
 | Toggles | Rewrite and Rerank switchable, both **on** by default |
-| Answer LLM | OpenAI GPT-OSS 120B on Groq, model ID `openai/gpt-oss-120b`, temperature 0. Backup: Gemini (on repeated rate-limit failure) |
+| Answer LLM | OpenAI GPT-OSS 120B on Groq, model ID `openai/gpt-oss-120b`, temperature 0. Backup: Gemini (on repeated rate-limit failure, or when Groq is down or times out) |
 | LLM cost | **Free only.** Groq Free plan and Gemini free tier, never a paid plan. Groq free limits for this model (Dec 2026): 10 requests/min, 100 requests/day, 8,000 tokens/min, 200,000 tokens/day |
 | Answer format | **Plain text** (no JSON). Inline citations `[1]`, `[2]`; code appends a "Sources:" list |
 | Citation check | Code parses `[n]`, drops invalid numbers; no valid citation → "I don't know" |
@@ -47,6 +48,16 @@ Architecture: **Advanced RAG** — query rewrite → hybrid search → rerank �
 | Metrics | Recall@5, MRR, citation accuracy, answer correctness, I-don't-know accuracy, latency, pass rate; 4-way toggle comparison; threshold sweep |
 | Eval resume | The eval saves its progress after every question and resumes the next day when the free limit is reached. A resumed run skips questions it already finished; a new run starts from question 1 |
 | Hardware | 8 GB RAM, no GPU — keep models small, load each model once |
+| Gemini model | `gemini-3.5-flash-lite` for both backup and judge. No free limits configured for now: react to rate-limit errors |
+| Gate thresholds | **Provisional until the eval.** Rerank on: 0.10 on the rerank score (0–1 scale). Rerank off: 0.80 on the best vector similarity |
+| Chat memory limits | Summarise when the history is over 6,000 characters; keep the 6 most recent turns verbatim |
+| LLM output limits | Max output tokens: answer 2,048, rewrite 1,024, summary 1,024. GPT-OSS reasoning effort `low` |
+| Groq retries | 2 retries, 30 s timeout, follow Groq's `retry-after` header. Maximum wait 20 s in the app, 65 s in the eval (two config values) |
+| Eval pause | The eval pauses until the next day only when the daily limit is reached, never for a per-minute limit |
+| Eval settings | Gemini backup off (`allow_backup`), so the judge never grades its own answer. Answer cache off (`use_cache`). Chat memory off (`use_memory`): each question uses an empty history, and the saved chat is not loaded, saved or changed |
+| Cache key | Standalone question + toggles + index version |
+| OCR / embedding | OCR at 300 DPI. Embedding batch size 16 |
+| Tesseract path | Optional `TESSERACT_CMD` environment variable, then PATH, then the standard Windows folder. Documented in the README only |
 
 ## 3. Folder map and worktree ownership
 Each worktree may edit **only** its own folders. Anything else → ask the orchestrator (the user).
