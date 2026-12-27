@@ -1,0 +1,23 @@
+# Your private documents and everything generated from them
+docs/*
+!docs/.gitkeep
+data/*
+!data/.gitkeep
+evaluation/reports/*
+!evaluation/reports/.gitkeep
+
+# Secrets
+.env
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
