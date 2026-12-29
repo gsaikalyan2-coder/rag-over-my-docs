@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytesseract
 import pytest
 
 from rag import config
@@ -18,3 +19,13 @@ def temporary_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
             new_path = temporary_dir / value.relative_to(real_data_dir)
             monkeypatch.setattr(config, name, new_path)
     return temporary_dir
+
+
+@pytest.fixture(autouse=True)
+def no_real_tesseract(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any test that would start the real Tesseract."""
+
+    def fail(*args: object, **options: object) -> None:
+        pytest.fail("A test tried to run the real Tesseract")
+
+    monkeypatch.setattr(pytesseract, "image_to_data", fail)

@@ -1,7 +1,8 @@
 """Read PDF, DOCX, MD and TXT files into parts that can be cited.
 
-A part is one PDF page, one section under a heading, or one table. Nothing is
-cut into chunks here; the chunker does that later.
+A part is one PDF page, one section under a heading, or one table. PDF pages
+with little or garbled text are read with OCR. Nothing is cut into chunks here;
+the chunker does that later.
 """
 
 import logging
@@ -9,6 +10,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import docx
 import pymupdf
@@ -16,7 +18,9 @@ from docx.table import Table as DocxTable
 from docx.text.paragraph import Paragraph
 
 from rag import config
-from rag.contracts import ChunkKind
+from rag.contracts import ChunkKind, Language
+from rag.ingestion import ocr
+from rag.ingestion.garbled import get_broken_share, get_old_font_share, is_garbled
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +45,32 @@ class DocumentPart:
     kind: ChunkKind
     page: int | None = None  # starts at 1; None for DOCX, MD and TXT
     section: str | None = None  # heading; None for PDF or before the first heading
+    lang: Language | None = None  # only set when the letters would mislead
 
 
-def load_document(path: Path) -> list[DocumentPart]:
+@dataclass(frozen=True)
+class LoadedDocument:
+    """All parts of one file, and what happened to its pages that needed OCR."""
+
+    parts: tuple[DocumentPart, ...]
+    ocr_pages: tuple[int, ...] = ()  # pages that use the OCR text
+    skipped_pages: tuple[int, ...] = ()  # rejected, failed or timed out
+    timed_out_pages: tuple[int, ...] = ()  # also listed in skipped_pages
+
+
+OcrStatus = Literal["not needed", "used", "rejected", "timed out"]
+
+
+@dataclass(frozen=True)
+class LoadedPage:
+    """The parts of one PDF page."""
+
+    number: int
+    parts: tuple[DocumentPart, ...]
+    ocr_status: OcrStatus = "not needed"
+
+
+def load_document(path: Path) -> LoadedDocument:
     """Read one file into parts, in reading order.
 
     Raises an exception when the file cannot be read; the caller logs it and
@@ -53,16 +80,17 @@ def load_document(path: Path) -> list[DocumentPart]:
     if extension == ".pdf":
         return load_pdf(path)
     if extension == ".docx":
-        return load_docx(path)
+        return LoadedDocument(tuple(load_docx(path)))
     if extension in (".md", ".txt"):
-        return load_text_file(path)
+        return LoadedDocument(tuple(load_text_file(path)))
     raise ValueError(f"Unsupported file type: {path.name}")
 
 
 # --- PDF ---------------------------------------------------------------------
-def load_pdf(path: Path) -> list[DocumentPart]:
+def load_pdf(path: Path) -> LoadedDocument:
     """Read a PDF page by page. Each table becomes its own part."""
-    parts: list[DocumentPart] = []
+    file_hash = ocr.hash_file(path)
+    pages: list[LoadedPage] = []
     with pymupdf.open(path) as document:
         if document.needs_pass:
             raise ValueError(f"The PDF is password protected: {path.name}")
@@ -71,11 +99,71 @@ def load_pdf(path: Path) -> list[DocumentPart]:
                 # Table and text positions only agree on an upright page. This
                 # changes the page in memory, never the file.
                 page.remove_rotation()
-            parts.extend(read_page(page, path.name))
-    return parts
+            pages.append(read_page(page, path.name, file_hash))
+
+    skipped = [page for page in pages if page.ocr_status in ("rejected", "timed out")]
+    return LoadedDocument(
+        parts=tuple(part for page in pages for part in page.parts),
+        ocr_pages=tuple(page.number for page in pages if page.ocr_status == "used"),
+        skipped_pages=tuple(page.number for page in skipped),
+        timed_out_pages=tuple(
+            page.number for page in skipped if page.ocr_status == "timed out"
+        ),
+    )
 
 
-def read_page(page: pymupdf.Page, file_name: str) -> list[DocumentPart]:
+def read_page(page: pymupdf.Page, file_name: str, file_hash: str) -> LoadedPage:
+    """Read one page, with OCR when its text is missing or garbled.
+
+    The decision uses the full page text, including the text inside tables.
+    Otherwise a page with only a table would go to OCR by mistake.
+    """
+    text = read_full_page_text(page)
+    old_font_share = get_old_font_share(page)
+    garbled = is_garbled(text, old_font_share)
+    if garbled or len(text) < config.OCR_MIN_TEXT_CHARS:
+        return read_ocr_page(page, file_name, file_hash, text, garbled, old_font_share)
+    return LoadedPage(page.number + 1, tuple(read_normal_page(page, file_name, text)))
+
+
+def read_ocr_page(
+    page: pymupdf.Page,
+    file_name: str,
+    file_hash: str,
+    original: str,
+    garbled: bool,
+    old_font_share: float,
+) -> LoadedPage:
+    """Use the OCR text of a page, or keep its original text when OCR is worse."""
+    page_number = page.number + 1
+    is_old_font = old_font_share >= config.LEGACY_FONT_MIN_SHARE
+    status: OcrStatus = "rejected"
+    try:
+        result = ocr.read_page_with_ocr(page, file_hash)
+        problem = ocr.find_low_confidence(result)
+        if garbled and not problem:
+            # Text in an old font looks like Latin letters, but all of it is wrong.
+            broken = max(get_broken_share(original), old_font_share if is_old_font else 0)
+            problem = ocr.find_worse_text(result, original, broken)
+        if not problem:
+            part = DocumentPart(clean_text(result.text), "ocr", page=page_number)
+            return LoadedPage(page_number, (part,), "used")
+    except ocr.OcrTimeoutError:
+        status, problem = "timed out", "OCR took too long"
+    except ocr.OcrError as error:
+        problem = f"OCR failed: {error}"
+
+    logger.warning("OCR skipped: %s, page %s: %s", file_name, page_number, problem)
+    if not original:
+        return LoadedPage(page_number, (), status)
+    lang: Language | None = "hi" if is_old_font else None
+    part = DocumentPart(original, "text", page=page_number, lang=lang)
+    return LoadedPage(page_number, (part,), status)
+
+
+def read_normal_page(
+    page: pymupdf.Page, file_name: str, full_text: str
+) -> list[DocumentPart]:
     """Return the page text without its tables, then one part for each table."""
     page_number = page.number + 1
     try:
@@ -84,11 +172,7 @@ def read_page(page: pymupdf.Page, file_name: str) -> list[DocumentPart]:
         logger.exception("Table detection failed: %s, page %s", file_name, page_number)
         tables, table_cells = [], []
 
-    if tables:
-        text = read_text_outside(page, table_cells)
-    else:
-        text = read_full_page_text(page)
-
+    text = read_text_outside(page, table_cells) if tables else full_text
     parts = [DocumentPart(text, "text", page=page_number)] if text else []
     for table in tables:
         parts.append(DocumentPart(table, "table", page=page_number))
