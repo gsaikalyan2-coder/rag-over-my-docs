@@ -66,6 +66,9 @@ def use_page_text(monkeypatch: pytest.MonkeyPatch, text: str, share: float = 0) 
         (BROKEN_TAMIL, True),
         ("बगीचा सुबह छह बजे खुलता है। " * 5, False),
         ("बगीचा सुबह छह बजे खुलता है। " * 5 + "ि दखाया कीी", True),
+        ("बगीचा सुबह छह बजे खुलता है। " * 5 + "।ि", True),  # sign after "।"
+        ("बगीचा सुबह छह बजे खुलता है। " * 5 + "५ि", True),  # sign after a digit
+        ("फ़ोन हाँ नहीं हिन्दी " * 10, False),  # correct signs after other signs
         ("க\u0bc6\u0bbeடி " * 30, False),  # a correct sign stored in two halves
         ("Plain English text \ufffd " * 20, False),
         ("ாக ாக", False),  # too few letters to judge
@@ -277,6 +280,28 @@ def test_half_written_line_costs_only_that_page(tesseract: FakeTesseract) -> Non
 def test_invisible_tamil_characters_are_removed(tesseract: FakeTesseract) -> None:
     tesseract.text = "பூங்கா\u200c திறக்கும்\u200c"
     assert load_document(SCAN).parts[0].text == "பூங்கா திறக்கும்"
+
+
+def test_unreadable_saved_results_are_logged_and_ocr_runs(
+    tesseract: FakeTesseract, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A folder in place of the file makes both reading and saving fail.
+    ocr.get_cache_path(ocr.hash_file(SCAN)).mkdir(parents=True)
+    document = load_document(SCAN)
+    assert document.ocr_pages == (1, 2, 3)
+    assert document.parts[0].text == tesseract.text
+    assert tesseract.calls == 3
+    assert "Cannot read saved OCR, page 1" in caplog.text
+
+
+def test_unsaved_result_is_logged_and_still_used(
+    tesseract: FakeTesseract, caplog: pytest.LogCaptureFixture
+) -> None:
+    config.OCR_CACHE_DIR.write_text("a file where the folder should be")
+    document = load_document(SCAN)
+    assert document.ocr_pages == (1, 2, 3)
+    assert document.parts[0].text == tesseract.text
+    assert "Cannot save OCR result, page 1" in caplog.text
 
 
 # --- Failures ----------------------------------------------------------------

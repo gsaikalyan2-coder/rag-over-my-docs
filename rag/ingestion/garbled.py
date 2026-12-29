@@ -27,8 +27,8 @@ def is_garbled(text: str, old_font_share: float) -> bool:
 def get_broken_share(text: str) -> float:
     """Return broken letters divided by Tamil and Hindi letters, 0 without any.
 
-    Broken means: an unreadable letter, a vowel sign with no letter before it,
-    or two vowel signs in a row. Correct Tamil and Hindi have none of these.
+    Broken means: an unreadable letter, a sign that does not follow a letter or
+    another sign, or two vowel signs in a row. Correct Tamil and Hindi have none of these.
     """
     letters = count_indic_letters(text)
     if letters == 0:
@@ -40,7 +40,7 @@ def get_broken_share(text: str) -> float:
     for character in text:
         if character == REPLACEMENT_CHARACTER:
             broken += 1
-        elif is_sign(character) and not is_indic(previous):
+        elif is_sign(character) and not can_carry_sign(previous):
             broken += 1
         elif is_vowel_sign(character) and is_vowel_sign(previous):
             broken += 1
@@ -77,6 +77,11 @@ def count_indic_letters(text: str) -> int:
 def is_indic(character: str) -> bool:
     """Tell whether a character is in the Hindi or the Tamil Unicode block."""
     return "\u0900" <= character <= "\u097f" or "\u0b80" <= character <= "\u0bff"
+
+
+def can_carry_sign(character: str) -> bool:
+    """Tell whether a sign may follow: after a letter or a sign, not a digit or "।"."""
+    return is_indic(character) and unicodedata.category(character)[0] in "LM"
 
 
 def is_sign(character: str) -> bool:

@@ -70,12 +70,16 @@ def read_page_with_ocr(page: pymupdf.Page, file_hash: str) -> OcrResult:
     """Return the saved OCR result of a page, or run OCR and save the result.
 
     Raises OcrTimeoutError or OcrError when OCR fails; nothing is saved then.
+    A result that cannot be saved is still used.
     """
     page_number = page.number + 1
     result = load_saved_result(file_hash, page_number)
     if result is None:
         result = run_tesseract(page)
-        save_result(file_hash, page_number, result)
+        try:
+            save_result(file_hash, page_number, result)
+        except OSError as error:
+            logger.warning("Cannot save OCR result, page %s: %s", page_number, error)
     return OcrResult(result.text.replace(ZERO_WIDTH_NON_JOINER, ""), result.score)
 
 
@@ -184,12 +188,20 @@ def save_result(file_hash: str, page_number: int, result: OcrResult) -> None:
 
 
 def load_saved_result(file_hash: str, page_number: int) -> OcrResult | None:
-    """Return the saved result of a page for the current settings, if any."""
+    """Return the saved result of a page for the current settings, if any.
+
+    Saved results that cannot be read count as missing.
+    """
     path = get_cache_path(file_hash)
-    if not path.exists():
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        logger.warning("Cannot read saved OCR, page %s: %s", page_number, error)
         return None
     wanted = (page_number, get_ocr_settings())
-    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
+    for line in content.split("\n"):
         if not line.strip():
             continue
         try:

@@ -5,6 +5,9 @@ from pathlib import Path
 import docx
 import pymupdf
 import pytest
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
 from rag import config
 from rag.ingestion import loaders
@@ -214,6 +217,51 @@ def test_docx_merged_box_is_not_repeated(
     path = tmp_path / "box.docx"
     document.save(str(path))
     assert load_parts(path) == [DocumentPart("A boxed note", "text")]
+
+
+def test_docx_row_that_skips_columns_stays_under_its_headers(tmp_path: Path) -> None:
+    document = docx.Document()
+    table = document.add_table(rows=2, cols=3)
+    for number, text in enumerate(["Day", "Opens", "Closes", "gone", "9", "17"]):
+        table.cell(number // 3, number % 3).text = text
+    row = table.rows[1]._tr  # Word marks a skipped first column with gridBefore
+    row.remove(row.tc_lst[0])
+    skipped = OxmlElement("w:gridBefore")
+    skipped.set(qn("w:val"), "1")
+    row.get_or_add_trPr().append(skipped)
+    path = tmp_path / "skipped.docx"
+    document.save(str(path))
+
+    (part,) = load_parts(path)
+    assert part.text == "| Day | Opens | Closes |\n| --- | --- | --- |\n|  | 9 | 17 |"
+
+
+def test_docx_table_inside_a_cell_is_kept_in_the_cell(tmp_path: Path) -> None:
+    document = docx.Document()
+    table = document.add_table(rows=2, cols=2)
+    for number, text in enumerate(["Plant", "Care", "Basil", "Daily:"]):
+        table.cell(number // 2, number % 2).text = text
+    inner = table.cell(1, 1).add_table(rows=1, cols=2)
+    inner.cell(0, 0).text, inner.cell(0, 1).text = "Water", "Light"
+    inner.cell(0, 1).add_table(rows=1, cols=1).cell(0, 0).text = "Shade"
+    path = tmp_path / "nested.docx"
+    document.save(str(path))
+
+    (part,) = load_parts(path)
+    assert part.text == (
+        "| Plant | Care |\n| --- | --- |\n| Basil | Daily: Water Light Shade |"
+    )
+
+
+def test_docx_styles_in_a_circle_are_normal_text(tmp_path: Path) -> None:
+    document = docx.Document()
+    first = document.styles.add_style("First", WD_STYLE_TYPE.PARAGRAPH)
+    second = document.styles.add_style("Second", WD_STYLE_TYPE.PARAGRAPH)
+    first.base_style, second.base_style = second, first
+    document.add_paragraph("Just text", style="First")
+    path = tmp_path / "circle.docx"
+    document.save(str(path))
+    assert load_parts(path) == [DocumentPart("Just text", "text")]
 
 
 # --- MD and TXT --------------------------------------------------------------

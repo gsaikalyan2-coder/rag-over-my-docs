@@ -15,6 +15,7 @@ from typing import Literal
 import docx
 import pymupdf
 from docx.table import Table as DocxTable
+from docx.table import _Cell as DocxCell
 from docx.text.paragraph import Paragraph
 
 from rag import config
@@ -250,18 +251,31 @@ def read_docx_rows(table: DocxTable) -> Rows:
     """Return the text of all cells, with the text of a merged cell only once.
 
     python-docx returns a merged cell for every column and row it covers. The
-    repeats become empty, so the columns stay aligned.
+    repeats become empty, and so do columns that a row skips at its start. This
+    keeps the values under the right headers.
     """
     seen = set()
     rows: Rows = []
     for row in table.rows:
-        texts: list[str] = []
+        texts = [""] * row.grid_cols_before
         for cell in row.cells:
             # _tc is the cell's XML element, the same one for every repeat.
-            texts.append("" if cell._tc in seen else cell.text)
+            texts.append("" if cell._tc in seen else read_docx_cell(cell))
             seen.add(cell._tc)
         rows.append(texts)
     return rows
+
+
+def read_docx_cell(cell: DocxCell) -> str:
+    """Return the text of a cell, including the text of tables inside it."""
+    lines: list[str] = []
+    for item in cell.iter_inner_content():
+        if isinstance(item, DocxTable):
+            for row in read_docx_rows(item):
+                lines.append(" ".join(text for text in row if text))
+        else:
+            lines.append(item.text)
+    return "\n".join(lines)
 
 
 def is_docx_heading(paragraph: Paragraph) -> bool:
@@ -269,7 +283,9 @@ def is_docx_heading(paragraph: Paragraph) -> bool:
     if not paragraph.text.strip():
         return False
     style = paragraph.style
-    while style is not None:
+    seen: set[str] = set()  # damaged files can have styles based on each other
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
         name = style.name or ""
         if name == "Title" or name.startswith("Heading "):
             return True
