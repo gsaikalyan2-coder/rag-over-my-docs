@@ -52,6 +52,17 @@ EXPECTED_CONFIG = {
     "GEMINI_REQUESTS_PER_DAY": None,
     "I_DONT_KNOW": "I couldn't find this in your documents.",
     "EVAL_PASS_RATE_TARGET": 0.80,
+    "OCR_TIMEOUT_SECONDS": 120,
+    "OCR_MIN_CONFIDENCE": 75,
+    "OCR_MIN_LENGTH_RATIO": 0.5,
+    "GARBLED_MIN_INDIC_CHARS": 50,
+    "GARBLED_MIN_BROKEN_RATE": 0.005,
+    "LEGACY_FONT_NAMES": ("chanakya", "krutidev", "devlys", "shusha"),
+    "LEGACY_FONT_MIN_SHARE": 0.20,
+    "TABLE_MIN_ROWS": 2,
+    "TABLE_MIN_COLS": 2,
+    "INGEST_LOGIC_VERSION": 1,
+    "EMBEDDING_MAX_TOKENS": 512,
 }
 
 EXPECTED_DATA_FILES = {
@@ -62,6 +73,7 @@ EXPECTED_DATA_FILES = {
     "ANSWER_CACHE_PATH": "answer_cache.json",
     "FEEDBACK_PATH": "feedback.csv",
     "INGEST_ERRORS_PATH": "ingest_errors.log",
+    "OCR_CACHE_DIR": "ocr_cache",
 }
 
 

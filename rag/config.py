@@ -41,6 +41,24 @@ CHUNK_OVERLAP_CHARS = 200
 OCR_LANGUAGES = "eng+tam+hin"
 OCR_MIN_TEXT_CHARS = 50  # pages with less text than this go to OCR
 OCR_DPI = 300
+OCR_TIMEOUT_SECONDS = 120  # give up on one page after this
+OCR_MIN_CONFIDENCE = 75  # 0 to 100; OCR text scoring below this is rejected
+OCR_MIN_LENGTH_RATIO = 0.5  # OCR text shorter than this share of the original is rejected
+OCR_CACHE_DIR = DATA_DIR / "ocr_cache"  # saved OCR text and scores
+
+# A page is garbled when enough of its Tamil/Hindi letters are broken, or when
+# enough of its text uses an old Hindi font.
+GARBLED_MIN_INDIC_CHARS = 50  # fewer Tamil/Hindi letters: too little to judge
+GARBLED_MIN_BROKEN_RATE = 0.005  # 0.5% broken letters
+LEGACY_FONT_NAMES = ("chanakya", "krutidev", "devlys", "shusha")
+LEGACY_FONT_MIN_SHARE = 0.20  # share of the page's text in such a font
+
+TABLE_MIN_ROWS = 2
+TABLE_MIN_COLS = 2  # smaller "tables" are usually just boxes
+
+# Raise by 1 when a code change must re-index every file.
+INGEST_LOGIC_VERSION = 1
+
 WINDOWS_TESSERACT_PATH = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 
 
@@ -62,6 +80,7 @@ EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
 EMBEDDING_PASSAGE_PREFIX = "passage: "
 EMBEDDING_QUERY_PREFIX = "query: "
 EMBEDDING_BATCH_SIZE = 16
+EMBEDDING_MAX_TOKENS = 512  # the model ignores everything after this
 CHROMA_COLLECTION = "chunks"
 CHROMA_DISTANCE = "cosine"
 

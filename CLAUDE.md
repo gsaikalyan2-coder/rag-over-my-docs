@@ -58,6 +58,21 @@ Architecture: **Advanced RAG** — query rewrite → hybrid search → rerank �
 | Cache key | Standalone question + toggles + index version |
 | OCR / embedding | OCR at 300 DPI. Embedding batch size 16 |
 | Tesseract path | Optional `TESSERACT_CMD` environment variable, then PATH, then the standard Windows folder. Documented in the README only |
+| OCR quality filter | Page score = Tesseract word confidence, weighted by word length. Below `OCR_MIN_CONFIDENCE` (75) the OCR text is rejected. Page with little or no text: do not index the OCR text, keep any original text. Garbled page: keep the original text. Log file name and page, show the number of skipped pages in the summary. The file does not fail |
+| Worse OCR text | On garbled pages, the OCR text is also rejected if it is shorter than `OCR_MIN_LENGTH_RATIO` (0.5) of the original text, or has a higher share of broken letters than the original. Keep the original text and log it |
+| OCR checks | The < 50 characters and garbled checks use the full page text, before table text is removed |
+| Garbled page rule | At least 50 Tamil/Hindi letters with 0.5% or more broken, or 20% or more of the text in an old Hindi font |
+| OCR storage | OCR text and score saved in `data/ocr_cache/` after every page, keyed by file hash, page and OCR settings. Deleted when the file is gone from `docs/` |
+| OCR timeout | A page that times out counts as skipped and is listed separately. It is never saved as a finished OCR result, and is tried again when its file is re-indexed |
+| Table text | Removed from the normal page text. DOCX tables are their own chunks, cited by heading. A page sent to OCR has no separate table chunks, whether the OCR text is accepted or rejected |
+| Chunk ID and language | `chunk_id` = file name + running number. `lang` = script with the most letters; without letters: page or section, then document, then `en`. An old-font page with rejected OCR is `hi` |
+| Duplicate file names | Index one, list the other as failed. An already indexed file keeps its place, otherwise the first path alphabetically. Log both relative paths |
+| Missing Tesseract | Ingest stops at the start with a clear message when Tesseract or a language is missing |
+| Missing or empty docs folder | If `docs/` is missing, or has no supported files while the index is not empty, ingest stops with a clear message and deletes nothing |
+| Unreadable changed file | Keep the old version in the index, list the file as failed, retry next run |
+| Index sync | The manifest entry is written last for each file. If BM25 does not match ChromaDB at the start, rebuild it from the stored chunks |
+| Settings fingerprint | Ingestion settings and `INGEST_LOGIC_VERSION` are stored in the manifest. When they change, re-index all files using the saved OCR results |
+| Cut-off chunks | Count tokens with the model's own tokenizer, including `passage: `. Report chunks over 512 tokens by `lang` and `kind` |
 
 ## 3. Folder map and worktree ownership
 Each worktree may edit **only** its own folders. Anything else → ask the orchestrator (the user).
@@ -82,7 +97,7 @@ rag-over-my-docs/
 ├── tests/                    each worktree adds tests only for its own layer
 ├── sample_docs/              orchestrator — small public test files (committed)
 ├── docs/                     user's private documents (git-ignored)
-└── data/                     generated: chroma/, bm25.pkl, manifest.json, chat_history.json,
+└── data/                     generated: chroma/, bm25.pkl, manifest.json, ocr_cache/, chat_history.json,
                               answer_cache.json, feedback.csv, ingest_errors.log (git-ignored)
 ```
 
