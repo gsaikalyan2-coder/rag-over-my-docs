@@ -217,7 +217,10 @@ def explain_unused_files(comparison: DocsComparison) -> dict[str, str]:
         for path in comparison.unreadable
     }
     for path in comparison.duplicates:
-        reasons[path] = f"has the same name as {used_by_name[get_file_name(path)]}"
+        reasons[path] = (
+            f"has the same name as {used_by_name[get_file_name(path)]}. "
+            "Rename one of them to index both"
+        )
     return reasons
 
 

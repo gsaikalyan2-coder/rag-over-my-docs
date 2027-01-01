@@ -166,7 +166,10 @@ def test_every_kind_of_change_in_one_run(
     assert_index_is(docs, "same.md", "edit.md", "other/move.md", "new.md", "a/twice.md")
     output = capsys.readouterr().out
     assert "- other/move.md" in output
-    assert "- b/twice.md: has the same name as a/twice.md" in output
+    assert (
+        "- b/twice.md: has the same name as a/twice.md. "
+        "Rename one of them to index both"
+    ) in output
     assert "Problems are listed in" in output
     assert "using a/twice.md, skipping b/twice.md" in read_log()
 
