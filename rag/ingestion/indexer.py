@@ -18,7 +18,6 @@ from rank_bm25 import BM25Okapi
 
 from rag import config
 from rag.contracts import Chunk
-from rag.ingestion.embedder import embed_texts
 from rag.ingestion.tokenizer import tokenize_for_bm25
 
 logger = logging.getLogger(__name__)
@@ -54,17 +53,12 @@ def get_collection() -> chromadb.Collection:
     )
 
 
-def replace_file_chunks(source: str, chunks: Sequence[Chunk]) -> None:
-    """Replace everything stored for one file with its new chunks.
+def add_chunks(chunks: Sequence[Chunk], vectors: Sequence[list[float]]) -> None:
+    """Store chunks with their vectors, which must be in the same order.
 
-    The new chunks are embedded first. If that fails, the old ones stay. If the
-    program stops after that, the file can be incomplete until it is indexed
-    again.
+    Remove the old chunks of the file first: ChromaDB ignores a chunk whose ID
+    is already stored.
     """
-    vectors = embed_texts(
-        [chunk.text for chunk in chunks], config.EMBEDDING_PASSAGE_PREFIX
-    )
-    remove_file(source)
     collection = get_collection()
     batch_size = get_client().get_max_batch_size()
     for start in range(0, len(chunks), batch_size):
@@ -80,6 +74,17 @@ def replace_file_chunks(source: str, chunks: Sequence[Chunk]) -> None:
 def remove_file(source: str) -> None:
     """Remove all chunks of one file. Does nothing when there are none."""
     get_collection().delete(where={"source": source})
+
+
+def has_chunks() -> bool:
+    """Tell whether ChromaDB holds any chunk. Does not create a database."""
+    return config.CHROMA_DIR.exists() and get_collection().count() > 0
+
+
+def list_sources() -> set[str]:
+    """Return the file names that have chunks in ChromaDB."""
+    stored = get_collection().get(include=["metadatas"])
+    return {metadata["source"] for metadata in stored["metadatas"]}
 
 
 def read_all_chunks() -> list[Chunk]:
@@ -154,6 +159,18 @@ def bm25_matches_chroma() -> bool:
     """Tell whether BM25 was built from exactly the chunks now in ChromaDB."""
     index = load_bm25()
     return index is not None and index.fingerprint == make_fingerprint(read_all_chunks())
+
+
+def sync_bm25() -> bool:
+    """Rebuild BM25 when it does not match ChromaDB. Tell whether it was rebuilt.
+
+    The stored chunks are used, so no file is read, scanned or embedded again.
+    """
+    if bm25_matches_chroma():
+        return False
+    logger.info("BM25 does not match ChromaDB and is rebuilt")
+    rebuild_bm25()
+    return True
 
 
 def make_fingerprint(chunks: Sequence[Chunk]) -> str:
