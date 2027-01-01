@@ -8,7 +8,7 @@ running again.
 import hashlib
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 # Tesseract adds this invisible character after many Tamil letters. Left in, it
 # would stop words from matching the same words in a question.
 ZERO_WIDTH_NON_JOINER = "\u200c"
+
+# Called with the page number and the page count just before a page is read.
+OcrProgress = Callable[[int, int], None]
 
 
 class TesseractMissingError(Exception):
@@ -66,15 +69,20 @@ def check_tesseract() -> None:
         )
 
 
-def read_page_with_ocr(page: pymupdf.Page, file_hash: str) -> OcrResult:
+def read_page_with_ocr(
+    page: pymupdf.Page, file_hash: str, on_ocr_page: OcrProgress | None = None
+) -> OcrResult:
     """Return the saved OCR result of a page, or run OCR and save the result.
 
     Raises OcrTimeoutError or OcrError when OCR fails; nothing is saved then.
-    A result that cannot be saved is still used.
+    A result that cannot be saved is still used. `on_ocr_page` is not called for
+    a saved result.
     """
     page_number = page.number + 1
     result = load_saved_result(file_hash, page_number)
     if result is None:
+        if on_ocr_page:
+            on_ocr_page(page_number, page.parent.page_count)
         result = run_tesseract(page)
         try:
             save_result(file_hash, page_number, result)

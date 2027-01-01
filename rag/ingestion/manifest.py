@@ -9,7 +9,7 @@ import json
 import logging
 import os
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from rag import config
 
@@ -103,6 +103,12 @@ def remove_entry(file_name: str) -> None:
     """Remove the entry of one file."""
     entries = load_manifest().values()
     save_manifest(entry for entry in entries if entry.file_name != file_name)
+
+
+def mark_all_unfinished() -> None:
+    """Make the next comparison list every file as changed."""
+    entries = load_manifest().values()
+    save_manifest(replace(entry, finished=False) for entry in entries)
 
 
 # --- Fingerprints ------------------------------------------------------------

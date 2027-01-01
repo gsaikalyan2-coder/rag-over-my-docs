@@ -143,7 +143,7 @@ def test_password_protected_pdf_is_an_error(tmp_path: Path) -> None:
 
 def test_damaged_pdf_is_an_error(tmp_path: Path) -> None:
     path = write_file(tmp_path, "damaged.pdf", "this is not a PDF")
-    with pytest.raises(pymupdf.FileDataError):
+    with pytest.raises(ValueError, match="not a real PDF"):
         load_parts(path)
 
 

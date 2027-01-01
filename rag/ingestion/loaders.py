@@ -11,9 +11,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from zipfile import BadZipFile
 
 import docx
 import pymupdf
+from docx.opc.exceptions import PackageNotFoundError
 from docx.table import Table as DocxTable
 from docx.table import _Cell as DocxCell
 from docx.text.paragraph import Paragraph
@@ -22,6 +24,7 @@ from rag import config
 from rag.contracts import ChunkKind, Language
 from rag.ingestion import ocr
 from rag.ingestion.garbled import get_broken_share, get_old_font_share, is_garbled
+from rag.ingestion.messages import describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -71,15 +74,19 @@ class LoadedPage:
     ocr_status: OcrStatus = "not needed"
 
 
-def load_document(path: Path) -> LoadedDocument:
+def load_document(
+    path: Path, on_ocr_page: ocr.OcrProgress | None = None
+) -> LoadedDocument:
     """Read one file into parts, in reading order.
+
+    `on_ocr_page` is called before each PDF page that Tesseract must read.
 
     Raises an exception when the file cannot be read; the caller logs it and
     continues with the next file.
     """
     extension = path.suffix.lower()
     if extension == ".pdf":
-        return load_pdf(path)
+        return load_pdf(path, on_ocr_page)
     if extension == ".docx":
         return LoadedDocument(tuple(load_docx(path)))
     if extension in (".md", ".txt"):
@@ -88,11 +95,13 @@ def load_document(path: Path) -> LoadedDocument:
 
 
 # --- PDF ---------------------------------------------------------------------
-def load_pdf(path: Path) -> LoadedDocument:
+def load_pdf(
+    path: Path, on_ocr_page: ocr.OcrProgress | None = None
+) -> LoadedDocument:
     """Read a PDF page by page. Each table becomes its own part."""
     file_hash = ocr.hash_file(path)
     pages: list[LoadedPage] = []
-    with pymupdf.open(path) as document:
+    with open_pdf(path) as document:
         if document.needs_pass:
             raise ValueError(f"The PDF is password protected: {path.name}")
         for page in document:
@@ -100,7 +109,7 @@ def load_pdf(path: Path) -> LoadedDocument:
                 # Table and text positions only agree on an upright page. This
                 # changes the page in memory, never the file.
                 page.remove_rotation()
-            pages.append(read_page(page, path.name, file_hash))
+            pages.append(read_page(page, path.name, file_hash, on_ocr_page))
 
     skipped = [page for page in pages if page.ocr_status in ("rejected", "timed out")]
     return LoadedDocument(
@@ -113,7 +122,20 @@ def load_pdf(path: Path) -> LoadedDocument:
     )
 
 
-def read_page(page: pymupdf.Page, file_name: str, file_hash: str) -> LoadedPage:
+def open_pdf(path: Path) -> pymupdf.Document:
+    """Open a PDF, with a clear error when it is damaged."""
+    try:
+        return pymupdf.open(path)
+    except pymupdf.FileDataError as error:  # also raised for an empty file
+        raise ValueError("The file is damaged or not a real PDF") from error
+
+
+def read_page(
+    page: pymupdf.Page,
+    file_name: str,
+    file_hash: str,
+    on_ocr_page: ocr.OcrProgress | None = None,
+) -> LoadedPage:
     """Read one page, with OCR when its text is missing or garbled.
 
     The decision uses the full page text, including the text inside tables.
@@ -123,7 +145,9 @@ def read_page(page: pymupdf.Page, file_name: str, file_hash: str) -> LoadedPage:
     old_font_share = get_old_font_share(page)
     garbled = is_garbled(text, old_font_share)
     if garbled or len(text) < config.OCR_MIN_TEXT_CHARS:
-        return read_ocr_page(page, file_name, file_hash, text, garbled, old_font_share)
+        return read_ocr_page(
+            page, file_name, file_hash, text, garbled, old_font_share, on_ocr_page
+        )
     return LoadedPage(page.number + 1, tuple(read_normal_page(page, file_name, text)))
 
 
@@ -134,13 +158,14 @@ def read_ocr_page(
     original: str,
     garbled: bool,
     old_font_share: float,
+    on_ocr_page: ocr.OcrProgress | None = None,
 ) -> LoadedPage:
     """Use the OCR text of a page, or keep its original text when OCR is worse."""
     page_number = page.number + 1
     is_old_font = old_font_share >= config.LEGACY_FONT_MIN_SHARE
     status: OcrStatus = "rejected"
     try:
-        result = ocr.read_page_with_ocr(page, file_hash)
+        result = ocr.read_page_with_ocr(page, file_hash, on_ocr_page)
         problem = ocr.find_low_confidence(result)
         if garbled and not problem:
             # Text in an old font looks like Latin letters, but all of it is wrong.
@@ -169,8 +194,11 @@ def read_normal_page(
     page_number = page.number + 1
     try:
         tables, table_cells = find_page_tables(page)
-    except Exception:  # table detection must never cost us the page text
-        logger.exception("Table detection failed: %s, page %s", file_name, page_number)
+    except Exception as error:  # table detection must never cost us the page text
+        problem = describe_error(error)
+        logger.warning(
+            "Table detection failed: %s, page %s: %s", file_name, page_number, problem
+        )
         tables, table_cells = [], []
 
     text = read_text_outside(page, table_cells) if tables else full_text
@@ -231,7 +259,11 @@ def load_docx(path: Path) -> list[DocumentPart]:
     lines: list[str] = []
     tables: list[str] = []
 
-    for item in docx.Document(str(path)).iter_inner_content():
+    try:
+        document = docx.Document(str(path))
+    except (PackageNotFoundError, BadZipFile) as error:
+        raise ValueError("The file is damaged or not a real Word file") from error
+    for item in document.iter_inner_content():
         if isinstance(item, DocxTable):
             rows = read_docx_rows(item)
             if is_real_table(rows):
