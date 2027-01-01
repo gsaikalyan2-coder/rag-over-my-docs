@@ -179,6 +179,17 @@ def test_has_chunks_and_list_sources() -> None:
     assert indexer.list_sources() == {"a.pdf", "b.pdf"}
 
 
+def test_vector_size_of_the_stored_chunks() -> None:
+    assert indexer.get_stored_vector_size() is None
+    assert not config.CHROMA_DIR.exists()  # asking does not create a database
+
+    replace_file_chunks("a.pdf", [make_chunk(1, "text")])
+    assert indexer.get_stored_vector_size() == 3
+
+    indexer.remove_file("a.pdf")
+    assert indexer.get_stored_vector_size() is None
+
+
 def test_empty_index_works() -> None:
     assert indexer.read_all_chunks() == []
     indexer.rebuild_bm25()

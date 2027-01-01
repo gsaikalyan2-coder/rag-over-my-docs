@@ -231,21 +231,26 @@ def find_page_tables(page: pymupdf.Page) -> tuple[list[str], list[Box]]:
 
 
 def read_text_outside(page: pymupdf.Page, boxes: Sequence[Box]) -> str:
-    """Return the page text, leaving out every piece that lies in a box."""
+    """Return the page text, leaving out every letter that lies in a box.
+
+    The tables are also read letter by letter. So a text that runs past the edge
+    of a table is split there: no letter is lost and none is stored twice.
+    """
     lines: list[str] = []
-    content = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)
+    content = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)
     for block in content["blocks"]:
         for line in block["lines"]:
-            kept = [s["text"] for s in line["spans"] if not is_inside(s["bbox"], boxes)]
+            letters = [letter for span in line["spans"] for letter in span["chars"]]
+            kept = [a["c"] for a in letters if not is_inside(a["bbox"], boxes)]
             if kept:
                 lines.append("".join(kept))
     return clean_text("\n".join(lines))
 
 
-def is_inside(piece: Box, boxes: Sequence[Box]) -> bool:
-    """Tell whether the centre of a piece of text lies in one of the boxes."""
-    x = (piece[0] + piece[2]) / 2
-    y = (piece[1] + piece[3]) / 2
+def is_inside(letter: Box, boxes: Sequence[Box]) -> bool:
+    """Tell whether the centre of a letter lies in one of the boxes."""
+    x = (letter[0] + letter[2]) / 2
+    y = (letter[1] + letter[3]) / 2
     return any(
         left <= x <= right and top <= y <= bottom for left, top, right, bottom in boxes
     )

@@ -81,6 +81,14 @@ def has_chunks() -> bool:
     return config.CHROMA_DIR.exists() and get_collection().count() > 0
 
 
+def get_stored_vector_size() -> int | None:
+    """Return how many numbers a stored vector has, or None without any chunk."""
+    if not has_chunks():
+        return None
+    stored = get_collection().get(limit=1, include=["embeddings"])
+    return len(stored["embeddings"][0])
+
+
 def list_sources() -> set[str]:
     """Return the file names that have chunks in ChromaDB."""
     stored = get_collection().get(include=["metadatas"])

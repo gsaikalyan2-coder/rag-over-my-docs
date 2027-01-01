@@ -14,9 +14,9 @@ from pytesseract import TesseractNotFoundError
 
 from rag import config
 from rag.contracts import IngestReport
-from rag.ingestion.embedder import count_cut_off_chunks, get_model
+from rag.ingestion.embedder import count_cut_off_chunks, embed_texts, get_model
 from rag.ingestion.error_log import open_error_log
-from rag.ingestion.indexer import read_all_chunks, sync_bm25
+from rag.ingestion.indexer import get_stored_vector_size, read_all_chunks, sync_bm25
 from rag.ingestion.messages import describe_error, show
 from rag.ingestion.ocr import TesseractMissingError, check_tesseract
 from rag.ingestion.summary import RunDetails, format_summary
@@ -48,6 +48,10 @@ EXIT_CTRL_C = 130  # the usual code for a program stopped with Ctrl+C
 
 class ModelLoadError(Exception):
     """The embedding model cannot be loaded."""
+
+
+class ModelChangedError(Exception):
+    """The stored vectors come from a model with another vector size."""
 
 
 def main() -> int:
@@ -93,7 +97,13 @@ def ingest_documents(docs_dir: Path) -> IngestReport:
 
 def explain_stop(error: Exception) -> str:
     """Return a clear message for an error that stopped the run."""
-    if isinstance(error, (TesseractMissingError, DocsFolderError, ModelLoadError)):
+    clear_errors = (
+        TesseractMissingError,
+        DocsFolderError,
+        ModelLoadError,
+        ModelChangedError,
+    )
+    if isinstance(error, clear_errors):
         return str(error)
     if isinstance(error, TesseractNotFoundError):
         return (
@@ -103,7 +113,8 @@ def explain_stop(error: Exception) -> str:
     if isinstance(error, StorageError):
         return (
             f"{error}. Check that the disk is not full, then run the same command "
-            "again. It repairs the index."
+            "again. It repairs the index. If it happens again, delete the folder "
+            "data/chroma/ and run the same command again."
         )
     return f"Unexpected problem: {type(error).__name__}: {describe_error(error)}"
 
@@ -121,6 +132,7 @@ def run_steps(docs_dir: Path, indexed: dict[str, IndexedFile]) -> RunDetails:
     to_index = sorted(comparison.new + comparison.changed)
     if to_index:
         load_model()  # now, so a problem shows before hours of OCR
+        check_vector_size()
 
     for path in comparison.deleted:
         remove_deleted_file(path)
@@ -150,6 +162,24 @@ def load_model() -> None:
             f"The embedding model {config.EMBEDDING_MODEL} cannot be loaded: "
             f"{describe_error(error)}. The first time, it needs the internet."
         ) from error
+
+
+def check_vector_size() -> None:
+    """Raise ModelChangedError when the model does not fit the stored vectors.
+
+    ChromaDB would refuse the new vectors, but only after the old chunks of the
+    first file are removed.
+    """
+    stored_size = get_stored_vector_size()
+    if stored_size is None:
+        return
+    model_size = len(embed_texts(["size"], config.EMBEDDING_PASSAGE_PREFIX)[0])
+    if model_size != stored_size:
+        raise ModelChangedError(
+            "The embedding model has changed and does not fit the stored index. "
+            "Nothing was changed. Delete the folder data/chroma/ and run the same "
+            "command again. The saved OCR is kept."
+        )
 
 
 def index_files(

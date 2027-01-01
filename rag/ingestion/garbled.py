@@ -40,7 +40,7 @@ def get_broken_share(text: str) -> float:
     for character in text:
         if character == REPLACEMENT_CHARACTER:
             broken += 1
-        elif is_sign(character) and not can_carry_sign(previous):
+        elif is_sign(character) and not is_letter_or_sign(previous):
             broken += 1
         elif is_vowel_sign(character) and is_vowel_sign(previous):
             broken += 1
@@ -70,8 +70,8 @@ def is_old_font(font_name: str) -> bool:
 
 
 def count_indic_letters(text: str) -> int:
-    """Count the Tamil and Hindi characters in a text."""
-    return sum(is_indic(character) for character in text)
+    """Count the Tamil and Hindi letters and signs, without digits and punctuation."""
+    return sum(is_letter_or_sign(character) for character in text)
 
 
 def is_indic(character: str) -> bool:
@@ -79,8 +79,8 @@ def is_indic(character: str) -> bool:
     return "\u0900" <= character <= "\u097f" or "\u0b80" <= character <= "\u0bff"
 
 
-def can_carry_sign(character: str) -> bool:
-    """Tell whether a sign may follow: after a letter or a sign, not a digit or "।"."""
+def is_letter_or_sign(character: str) -> bool:
+    """Tell whether this is a Hindi or Tamil letter or sign, not a digit or "।"."""
     return is_indic(character) and unicodedata.category(character)[0] in "LM"
 
 

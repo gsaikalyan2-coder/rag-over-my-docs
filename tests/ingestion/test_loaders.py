@@ -90,6 +90,45 @@ def test_pdf_table_is_markdown_and_not_repeated_in_the_page_text(
     assert "Not possible" not in page_text.text
 
 
+def test_sample_page_text_without_its_table(kettle_parts: list[DocumentPart]) -> None:
+    assert kettle_parts[1].text == (
+        "Boiling times\nTime needed to boil water at different sunlight levels."
+    )
+
+
+@pytest.mark.parametrize(
+    "inside, outside",
+    [
+        # The table's edge lies inside the word "gloves".
+        ("blue wool scarf and glo", "ves"),  # most of the text is in the cell
+        ("blue wool scarf and glo", "ves with a very long extra note"),  # most is not
+    ],
+)
+def test_text_that_sticks_out_of_a_table_is_kept_once(
+    tmp_path: Path, inside: str, outside: str
+) -> None:
+    rows = [["Item", "Note"], ["Winter", inside + outside], ["Summer", "red hat"]]
+    path = make_table_pdf(tmp_path / "clothes.pdf", rows)
+
+    with pymupdf.open(path) as document:
+        right_edge = 60 + 2 * 120
+        text = loaders.read_text_outside(document[0], [(60, 100, right_edge, 190)])
+
+    assert text.splitlines() == [
+        "Text above the table",
+        outside,
+        "Text below the table",
+    ]
+
+
+def test_loaded_pdf_keeps_text_that_sticks_out_of_a_table(tmp_path: Path) -> None:
+    rows = [["Item", "Note"], ["Winter", "blue wool scarf and gloves"], ["Summer", "hat"]]
+    text, table = load_parts(make_table_pdf(tmp_path / "clothes.pdf", rows))
+
+    assert "| Winter | blue wool scarf and glo |" in table.text
+    assert text.text.splitlines()[1] == "ves"
+
+
 def test_full_page_text_still_includes_the_table() -> None:
     with pymupdf.open(SAMPLES / "kettle_manual.pdf") as document:
         assert "Full sun" in loaders.read_full_page_text(document[1])

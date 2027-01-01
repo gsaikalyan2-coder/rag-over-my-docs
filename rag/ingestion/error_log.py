@@ -34,7 +34,18 @@ class ErrorLog(logging.FileHandler):
             self.handleError(record)
 
     def handleError(self, record: logging.LogRecord) -> None:
-        """Say once that the log does not work, instead of printing a long trace."""
+        """Report a line that could not be written, without printing a long trace."""
+        self.report_problem()
+
+    def close(self) -> None:
+        """Close the file. An error here never hides the result of the run."""
+        try:
+            super().close()
+        except Exception:  # like a failed write: only the log has a problem
+            self.report_problem()
+
+    def report_problem(self) -> None:
+        """Say once that the log does not work."""
         if not self.is_broken:
             show(f"The error log cannot be written: {config.INGEST_ERRORS_PATH}")
         self.is_broken = True

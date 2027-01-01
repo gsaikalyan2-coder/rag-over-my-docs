@@ -78,6 +78,18 @@ def test_garbled_text(text: str, expected: bool) -> None:
     assert garbled.is_garbled(text, old_font_share=0) is expected
 
 
+@pytest.mark.parametrize("extra", ["५", "௫", "।"])  # Hindi and Tamil digit, danda
+def test_digits_and_punctuation_do_not_change_the_result(extra: str) -> None:
+    for text, expected in ((BROKEN_TAMIL, True), (CLEAN_TAMIL, False)):
+        assert garbled.is_garbled(text + f" {extra}" * 2000, 0) is expected
+        assert garbled.get_broken_share(text + extra * 2000) == garbled.get_broken_share(text)
+    assert not garbled.is_garbled(extra * 60 + "\ufffd", 0)  # no letters to judge
+
+
+def test_vowel_signs_still_count() -> None:
+    assert garbled.count_indic_letters("கா कि ५ ௫ । a") == 4
+
+
 def test_old_font_share_decides_from_the_limit_on() -> None:
     assert garbled.is_garbled(OLD_FONT_TEXT, config.LEGACY_FONT_MIN_SHARE)
     assert not garbled.is_garbled(OLD_FONT_TEXT, config.LEGACY_FONT_MIN_SHARE - 0.01)

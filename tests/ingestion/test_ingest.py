@@ -334,17 +334,68 @@ def test_storing_fails_halfway(
     assert_next_run_repairs(docs)
 
 
-def test_vectors_of_another_size_stop_the_run(
-    docs: Path, model: type[FakeModel], monkeypatch: pytest.MonkeyPatch
+def use_other_vector_size(
+    model: type[FakeModel], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prepare_three_changed_files(docs)
-    old_last = read_texts("c.md")
-    with monkeypatch.context() as patch:
-        patch.setattr(model, "encode", lambda self, texts, **_: numpy.ones((len(texts), 2)))
+    """Act as if the embedding model was changed: 2 numbers per vector, not 3."""
+    monkeypatch.setattr(
+        model, "encode", lambda self, texts, **_: numpy.ones((len(texts), 2))
+    )
+
+
+def test_vectors_of_another_size_change_nothing(
+    docs: Path,
+    model: type[FakeModel],
+    tesseract: FakeTesseract,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write_scan(docs / "scan.pdf")
+    for name in ("deleted.md", "moved.md", "changed.md"):
+        write(docs, name, OLD)
+    assert ingest.main() == 0
+    (docs / "deleted.md").unlink()
+    move(docs, "moved.md", "other/moved.md")
+    write(docs, "changed.md", NEW)
+    write_scan(docs / "new_scan.pdf", page_count=3)
+    before = snapshot()
+    tesseract.calls = 0
+    capsys.readouterr()
+    use_other_vector_size(model, monkeypatch)
+
+    for _ in range(2):  # running again does not change anything either
         assert ingest.main() == 1
-    assert "dimension" in read_log()
-    assert read_texts("c.md") == old_last
-    assert_next_run_repairs(docs)
+        output = capsys.readouterr().out
+        assert "The embedding model has changed" in output
+        assert "Delete the folder data/chroma/" in output
+        assert "[1/" not in output  # it stopped before the first file
+        assert snapshot() == before
+        assert tesseract.calls == 0
+    assert "The embedding model has changed" in read_log()
+
+    lose_chroma(monkeypatch)
+    assert ingest.main() == 0
+    assert_index_is(docs, "scan.pdf", "other/moved.md", "changed.md", "new_scan.pdf")
+    assert tesseract.calls == 3  # only the new scan, the saved OCR was kept
+
+
+def test_refused_vectors_without_old_chunks_explain_the_way_out(
+    docs: Path,
+    model: type[FakeModel],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write(docs, "a.md", OLD)
+    assert ingest.main() == 0
+    indexer.remove_file("a.md")  # ChromaDB is empty but remembers the vector size
+    use_other_vector_size(model, monkeypatch)
+
+    assert ingest.main() == 1
+    assert "If it happens again, delete the folder data/chroma/" in capsys.readouterr().out
+
+    lose_chroma(monkeypatch)
+    assert ingest.main() == 0
+    assert_index_is(docs, "a.md")
 
 
 def test_ctrl_c_during_ocr(
@@ -470,6 +521,54 @@ def test_log_that_cannot_be_written_does_not_stop_the_run(
     assert output.out.count("error log cannot be written") == 1
     assert "Traceback" not in output.err
     assert_index_is(docs, "a.md")
+
+
+class BrokenStream:
+    """Stands in for the open log file. The named method fails, like on a full disk."""
+
+    def __init__(self, broken: str) -> None:
+        setattr(self, broken, raise_error(OSError("No space left on device")))
+
+    def write(self, text: str) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("broken", ["flush", "close"])
+@pytest.mark.parametrize(
+    "error, exit_code, message",
+    [
+        (None, 0, "This run"),
+        (KeyboardInterrupt(), 130, "Stopped with Ctrl+C"),
+        (sync.StorageError("Cannot update the index"), 1, "Stopped. Cannot update"),
+    ],
+)
+def test_log_that_fails_while_closing_hides_nothing(
+    broken: str,
+    error: BaseException | None,
+    exit_code: int,
+    message: str,
+    docs: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    (docs / "a.txt").write_bytes(b"\xff")  # makes the run write to the log
+    (docs / "b.txt").write_bytes(b"\xff")
+    monkeypatch.setattr(error_log.ErrorLog, "_open", lambda self: BrokenStream(broken))
+    if error:
+        monkeypatch.setattr(ingest, "clean_ocr_cache", raise_error(error))
+
+    assert ingest.main() == exit_code
+
+    output = capfd.readouterr()
+    assert message in output.out
+    assert output.out.count("error log cannot be written") == 1
+    assert "Traceback" not in output.out + output.err
 
 
 def test_log_only_collects_during_a_run() -> None:
