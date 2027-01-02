@@ -73,6 +73,12 @@ Architecture: **Advanced RAG** — query rewrite → hybrid search → rerank �
 | Index sync | The manifest entry is written last for each file. If BM25 does not match ChromaDB at the start, rebuild it from the stored chunks |
 | Settings fingerprint | Ingestion settings and `INGEST_LOGIC_VERSION` are stored in the manifest. When they change, re-index all files using the saved OCR results |
 | Cut-off chunks | Count tokens with the model's own tokenizer, including `passage: `. Report chunks over 512 tokens by `lang` and `kind` |
+| Moved files | Chunks are stored by file name only. A file that only moved to another folder gets a new path in the manifest, without OCR or embedding |
+| Unreadable files | A file that exists but cannot be opened is listed as failed. Its old version stays in the index |
+| Missing ChromaDB | If the manifest has finished files but ChromaDB has no chunks, index every file again using the saved OCR results |
+| Changed vector size | If the embedding model does not fit the stored vectors, ingest stops before changing any file and asks the user to delete `data/chroma/` |
+| Storage failure | If the index cannot be updated, for example because the disk is full, the whole run stops. The next run repairs it |
+| BM25 score 0 | Built in Phase 4. Chunks with a BM25 score of 0 are ignored in hybrid search |
 
 ## 3. Folder map and worktree ownership
 Each worktree may edit **only** its own folders. Anything else → ask the orchestrator (the user).
@@ -88,7 +94,8 @@ rag-over-my-docs/
 │   ├── config.py             orchestrator — every tunable value lives here
 │   ├── contracts.py          orchestrator — shared types + function signatures
 │   ├── ingest.py             feat/ingestion — entry point: python -m rag.ingest
-│   ├── ingestion/            feat/ingestion — loaders, ocr, chunker, embedder, indexer, manifest
+│   ├── ingestion/            feat/ingestion — loaders, ocr, chunker, embedder, indexer, manifest,
+│   │                         sync, summary, error_log, messages
 │   ├── generation/           feat/generation — prompt, llm (Groq + Gemini), citations, cache
 │   ├── retrieval/            feat/retrieval — memory, rewrite, hybrid (vector + BM25 + RRF), rerank, gate
 │   └── pipeline.py           feat/ui — ask(question, settings) wires retrieval + generation

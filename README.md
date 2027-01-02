@@ -9,8 +9,8 @@ Ask questions about your own PDF, DOCX, MD and TXT files in English, Tamil or Hi
 Embedding, search and reranking run on your computer. Answers come from GPT-OSS 120B on Groq,
 with Gemini as backup.
 
-**Status:** Phase 1 of 7. The shared config, contracts and sample documents are ready.
-The ingest, app and eval commands below arrive in later phases.
+**Status:** Phase 2 of 7 is done. The command `python -m rag.ingest` works.
+The app and eval commands below arrive in later phases.
 
 ## Setup (Windows, Python 3.12)
 
@@ -37,6 +37,9 @@ streamlit run app.py               # run the app
 python -m evaluation.run_eval      # print the pass rate
 pytest                             # run the tests (offline, free)
 ```
+
+The first `python -m rag.ingest` can take hours when your documents have many scanned pages.
+You can stop it safely with Ctrl+C. Run the same command again to continue.
 
 ## Privacy
 
